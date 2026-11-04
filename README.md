@@ -9,11 +9,14 @@ A starter repo for running **Claude Code agent swarms on [herdr](https://github.
 
 ```bash
 git clone <this-repo> my-project && cd my-project
-cp .env.example .env && $EDITOR .env      # add GITHUB_PERSONAL_ACCESS_TOKEN
-./scripts/setup.sh                        # install Claude Code, herdr, plugins
+sudo ./scripts/setup.sh                   # asks for your GitHub PAT (hidden), installs everything
+sudo -iu swarm                            # the swarm never runs as root
+cd ~/my-project                           # setup prints the exact path
 herdr                                     # open herdr, then inside its first pane:
 ./scripts/swarm.sh up                     # start the workers and the coordinator
 ```
+
+Non-interactive sandbox setup: `sudo ./scripts/setup.sh --token-file /path/to/pat`. The file is shredded after it's read.
 
 The first pane becomes the **coordinator**. Tell it what you want built. It splits the goal into tasks, sends them to the workers, waits for review and tests, and merges the results.
 
@@ -51,12 +54,36 @@ flowchart LR
 | `reviewer` | opus | Reads the branch diff and reports bugs, security issues and scope creep. Edits nothing. |
 | `tester` | sonnet | Runs lint, types and tests, plus Playwright browser checks for UI changes. Edits nothing. |
 
+## GitHub token isolation
+
+Agents run unattended with permission checks bypassed, so anything their OS user can read, they can read too: environment variables, `.env` files, `~/.config`. Claude Code deny rules can't stop `env` or `cat`. So the token never lives where the agents' user can reach it:
+
+```mermaid
+flowchart LR
+  A["Claude agent<br/>user: swarm"] -- "sudo -n github-mcp-stdio<br/>(no args allowed)" --> L["launcher<br/>root, clean env"]
+  L -- "reads" --> T[("/etc/project-template/github-token<br/>root:root 0600")]
+  L -- "setpriv → exec" --> S["github-mcp-server stdio<br/>user: ghmcp, token in env"]
+  S -- "MCP over stdio" --> A
+  S -- "HTTPS" --> GH[(GitHub API)]
+```
+
+- **`swarm`** runs herdr and every agent. It has no general sudo and isn't in the `sudo`, `docker` or `lxd` groups (setup removes it from them).
+- **The single sudo rule** lets `swarm` run `/usr/local/sbin/github-mcp-stdio` with no arguments. sudo resets the environment, so tricks like `LD_PRELOAD` don't carry through. The launcher is a root-owned copy of `scripts/github-mcp-stdio`, so editing the repo version does nothing until root reinstalls it.
+- **`ghmcp`** is a system user with no login. The token exists only in its server process's environment, and `swarm` can't read another user's `/proc/<pid>/environ`. The token is never passed on a command line.
+- **`swarm.sh`** won't run as root. It also unsets `GITHUB_PERSONAL_ACCESS_TOKEN`, `GITHUB_TOKEN` and `GH_TOKEN` if they leak into its shell.
+
+Verified on Linux as the `swarm` user: reading the token file, `sudo cat`, sudo with extra arguments, and reading the server's environ were all refused, while Claude Code still connected to the `github` MCP server.
+
+Agents can still *use* GitHub with whatever the token allows. Give the fine-grained PAT access to only the repos the swarm needs and a short expiry. To rotate it, re-run `sudo ./scripts/setup.sh --token-file new-pat`.
+
 ## What gets installed
 
-`scripts/setup.sh` is idempotent: it skips anything already installed, so you can re-run it.
+`sudo ./scripts/setup.sh` is idempotent: it skips anything already installed, so you can re-run it. It does the system steps as root, then runs `scripts/setup-user.sh` as `swarm`.
 
 | Tool | How |
 |---|---|
+| Users `swarm` and `ghmcp`, token store, sudo rule | See [GitHub token isolation](#github-token-isolation) |
+| GitHub MCP server | Release binary from `github/github-mcp-server`, at `/usr/local/bin/github-mcp-server` |
 | Claude Code CLI | Native installer (`curl -fsSL https://claude.ai/install.sh \| bash`) |
 | herdr | `curl -fsSL https://herdr.dev/install.sh \| sh` |
 | herdr ↔ Claude hooks | `herdr integration install claude`, so herdr can tell when Claude is idle or blocked |
@@ -83,11 +110,11 @@ To add or remove a plugin, edit `enabledPlugins` and re-run `./scripts/setup.sh`
 
 | Server | Use | Auth |
 |---|---|---|
-| `github` | Issues, PRs, code search | `GITHUB_PERSONAL_ACCESS_TOKEN` env var (never committed) |
+| `github` | Issues, PRs, code search | Local stdio server started through the sudo launcher. The token is root-only and agents never see it |
 | `context7` | Up-to-date library docs | None. For higher rate limits, add `"headers": {"Authorization": "Bearer ${CONTEXT7_API_KEY}"}` |
 | `playwright` | Browser automation for the tester | None. Needs Node.js 18 or newer |
 
-These are pre-approved through `enabledMcpjsonServers` in `.claude/settings.json`.
+These are pre-approved through `enabledMcpjsonServers` in `.claude/settings.json`. Setup also pre-accepts the workspace trust dialog for the checkout, so worker panes don't stop on it.
 
 ## Running a swarm
 
@@ -116,18 +143,18 @@ Environment knobs: `SWARM_WORKERS`, `SWARM_BASE` (the branch worktrees start fro
   settings.json      plugins, marketplaces, MCP approvals, permission allowlist
 .mcp.json            github, context7, playwright
 scripts/
-  setup.sh           Linux bootstrap
+  setup.sh           root bootstrap: users, token store, sudo rule, GitHub MCP server
+  setup-user.sh      per-user tools: Claude Code, herdr, plugins (runs as swarm)
+  github-mcp-stdio   token-holding MCP launcher (installed root-owned to /usr/local/sbin)
   swarm.sh           herdr swarm up / status / down
-.env.example         secrets template (copy to .env)
 ```
 
 ## Notes and caveats
 
-- **Sandbox only, fully unattended.** Every agent, the coordinator included, runs with `--permission-mode bypassPermissions`, so nothing waits for you to approve edits or commands. That is only safe on a disposable machine: a container or VM that holds no secrets you care about, ideally with network limited to what the agents need. For that reason `setup.sh`:
-  - sets `skipDangerousModePermissionPrompt: true` in `~/.claude/settings.json`, so new panes don't stop on the one-time warning dialog;
-  - when running as root, adds `export IS_SANDBOX=1` to `~/.bashrc` and `~/.profile`, because Claude Code refuses bypass mode as root without it.
+- **Sandbox only, fully unattended.** Every agent, the coordinator included, runs with `--permission-mode bypassPermissions`, so nothing waits for you to approve edits or commands. That is only safe on a disposable machine: a container or VM, ideally with network limited to what the agents need. For that reason setup sets `skipDangerousModePermissionPrompt: true` in the `swarm` user's `~/.claude/settings.json`, so new panes don't stop on the one-time warning dialog.
 - To get approval prompts back, for example on your laptop, run `SWARM_PERMISSION_MODE=acceptEdits ./scripts/swarm.sh up` (or `default`). Workers then show as **blocked** in herdr until you approve in their pane.
-- The GitHub token in `.env` is reachable by every agent. In a sandbox, give it the narrowest scopes and a short expiry.
+- Never `export` a GitHub token in the `swarm` user's shell or put one in a `.env` file. Either would undo the isolation.
+- Edits to `.claude/` or `.mcp.json` reach workers only once they're committed, because worktrees check out HEAD. `swarm.sh up` warns about uncommitted changes there.
 - `swarm.sh` reads the new pane's id from the JSON that `herdr pane split` prints. If a future herdr release changes that output, update `pane_id_from_json`.
 
 ## License

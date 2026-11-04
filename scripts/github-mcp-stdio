@@ -1,0 +1,28 @@
+#!/bin/bash
+# Launch the GitHub MCP server without exposing the token to the swarm.
+#
+# setup.sh installs a root-owned copy at /usr/local/sbin/github-mcp-stdio. The swarm user may
+# run only that copy, only through sudo, and only with no arguments (see
+# /etc/sudoers.d/project-template-github-mcp). Flow:
+#   agent (user swarm) --sudo--> this script (root, clean env) reads the root-only token
+#   --setpriv--> github-mcp-server stdio running as user ghmcp, token in its env.
+# The swarm user can't read the token file, the root process, or the ghmcp process's
+# /proc/<pid>/environ, because all three belong to other users.
+# Edits to the repo copy of this file do nothing until root reinstalls it.
+set -euo pipefail
+
+TOKEN_FILE=/etc/project-template/github-token
+SERVER=/usr/local/bin/github-mcp-server
+RUN_AS=ghmcp
+
+[[ $EUID -eq 0 ]] || { echo "github-mcp-stdio: must be started via sudo" >&2; exit 1; }
+[[ -r $TOKEN_FILE ]] || { echo "github-mcp-stdio: $TOKEN_FILE missing; re-run scripts/setup.sh" >&2; exit 1; }
+
+# Pass the token through the environment, never through argv, which every user can read
+# in /proc/<pid>/cmdline.
+GITHUB_PERSONAL_ACCESS_TOKEN="$(<"$TOKEN_FILE")"
+export GITHUB_PERSONAL_ACCESS_TOKEN
+export HOME=/nonexistent PATH=/usr/local/bin:/usr/bin:/bin
+
+exec setpriv --reuid="$RUN_AS" --regid="$RUN_AS" --init-groups --no-new-privs \
+  "$SERVER" stdio

@@ -11,6 +11,8 @@
 # Override with:  SWARM_WORKERS="api:implementer ui:implementer reviewer:reviewer" ./scripts/swarm.sh up
 set -euo pipefail
 
+die() { echo "swarm: $*" >&2; exit 1; }
+
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
@@ -23,13 +25,19 @@ TIMEOUT_MS="${SWARM_START_TIMEOUT_MS:-120000}"
 # (or default) to get prompts back on a machine you care about.
 PERMISSION_MODE="${SWARM_PERMISSION_MODE:-bypassPermissions}"
 CLAUDE_ARGS=(--permission-mode "$PERMISSION_MODE")
-# Claude Code refuses bypass mode as root unless it is told it's inside a sandbox.
-[[ $EUID -eq 0 && "$PERMISSION_MODE" == bypassPermissions ]] && export IS_SANDBOX=1
 
-die() { echo "swarm: $*" >&2; exit 1; }
+# The GitHub token must stay out of reach of agents: it lives root-only in
+# /etc/project-template and is used only by the sudo-gated MCP launcher.
+[[ $EUID -ne 0 ]] || die "don't run the swarm as root; use the swarm user ('sudo -iu swarm')"
+for v in GITHUB_PERSONAL_ACCESS_TOKEN GITHUB_TOKEN GH_TOKEN; do
+  if [[ -n "${!v:-}" ]]; then
+    echo "swarm: unsetting $v so agents can't read it (GitHub goes through the MCP launcher)" >&2
+    unset "$v"
+  fi
+done
 
 require_herdr_pane() {
-  command -v herdr >/dev/null || die "herdr not installed; run ./scripts/setup.sh"
+  command -v herdr >/dev/null || die "herdr not installed; run sudo ./scripts/setup.sh"
   # herdr's CLI talks to the server that owns the current pane.
   [[ "${HERDR_ENV:-}" == "1" ]] || die "run this from inside a herdr pane (start 'herdr' first)"
 }
@@ -43,6 +51,9 @@ cmd_up() {
   require_herdr_pane
   [[ "$PERMISSION_MODE" == bypassPermissions ]] &&
     echo "swarm: agents run with --permission-mode bypassPermissions (sandbox only!)" >&2
+  # Worktrees check out the committed tree, so uncommitted role/MCP changes won't reach workers.
+  git diff --quiet HEAD -- .claude .mcp.json ||
+    echo "swarm: warning: uncommitted changes in .claude/ or .mcp.json; workers won't see them" >&2
   mkdir -p "$WT_DIR"
   local direction=right
   for spec in $WORKERS; do
