@@ -1,0 +1,6 @@
+# Per-worker git worktrees created by scripts/swarm.sh
+.worktrees/
+
+# Local secrets and personal overrides
+.env
+.claude/settings.local.json
