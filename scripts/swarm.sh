@@ -18,6 +18,13 @@ WORKERS="${SWARM_WORKERS:-impl-1:implementer impl-2:implementer reviewer:reviewe
 BASE="${SWARM_BASE:-$(git rev-parse --abbrev-ref HEAD)}"
 WT_DIR="$ROOT/.worktrees"
 TIMEOUT_MS="${SWARM_START_TIMEOUT_MS:-120000}"
+# This template is meant for disposable sandboxes where nobody is around to click "approve",
+# so every agent runs with permission checks bypassed. Set SWARM_PERMISSION_MODE=acceptEdits
+# (or default) to get prompts back on a machine you care about.
+PERMISSION_MODE="${SWARM_PERMISSION_MODE:-bypassPermissions}"
+CLAUDE_ARGS=(--permission-mode "$PERMISSION_MODE")
+# Claude Code refuses bypass mode as root unless it is told it's inside a sandbox.
+[[ $EUID -eq 0 && "$PERMISSION_MODE" == bypassPermissions ]] && export IS_SANDBOX=1
 
 die() { echo "swarm: $*" >&2; exit 1; }
 
@@ -34,6 +41,8 @@ pane_id_from_json() {
 
 cmd_up() {
   require_herdr_pane
+  [[ "$PERMISSION_MODE" == bypassPermissions ]] &&
+    echo "swarm: agents run with --permission-mode bypassPermissions (sandbox only!)" >&2
   mkdir -p "$WT_DIR"
   local direction=right
   for spec in $WORKERS; do
@@ -59,7 +68,7 @@ cmd_up() {
     direction=$([[ $direction == right ]] && echo down || echo right)
 
     # Each worker is an interactive Claude Code session running as its role's subagent.
-    herdr agent start "$name" --kind claude --pane "$pane" -- --agent "$role"
+    herdr agent start "$name" --kind claude --pane "$pane" -- --agent "$role" "${CLAUDE_ARGS[@]}"
     herdr agent wait "$name" --until idle --timeout "$TIMEOUT_MS" >/dev/null || true
     herdr agent prompt "$name" "Your swarm name is '$name' and your role is '$role' (.claude/agents/$role.md). \
 Your worktree is $wt on branch swarm/$name; base branch is $BASE. Reply 'ready' and wait for tasks from the coordinator."
@@ -68,7 +77,7 @@ Your worktree is $wt on branch swarm/$name; base branch is $BASE. Reply 'ready' 
 
   echo
   echo "Workers up. Starting the coordinator in this pane…"
-  exec claude --agent coordinator
+  exec claude --agent coordinator "${CLAUDE_ARGS[@]}"
 }
 
 cmd_status() {

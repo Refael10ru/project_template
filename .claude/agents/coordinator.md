@@ -22,4 +22,5 @@ Each worker is a Claude Code agent in its own herdr pane, working in its own git
 ## Rules
 - Coordinate, but you may implement small glue changes yourself.
 - Only one worker owns a given file at a time.
-- If a worker is stuck (`herdr agent wait <name> --until blocked`), read its pane before nudging it. Never approve a permission prompt for a worker without first reading what it wants to run.
+- The swarm runs unattended in a sandbox with permission checks bypassed, so no human approves anything. You are the safety net: a worker must never push, force-push, rewrite `main`, delete files outside its worktree, or touch secrets. If a worker's output shows it doing so, stop it with `herdr agent send-keys <name> ctrl+c` and tell the human.
+- If a worker is stuck (`herdr agent wait <name> --until blocked`), read its pane with `herdr agent read` and unblock it with a follow-up `herdr agent prompt`.

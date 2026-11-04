@@ -3,6 +3,7 @@
 A starter repo for running **Claude Code agent swarms on [herdr](https://github.com/herdrdev/herdr)**, the terminal multiplexer for AI coding agents. One coordinator agent plans the work and hands tasks to worker agents. Each worker runs in its own herdr pane and its own git worktree. The template comes with a curated set of Claude Code plugins and MCP servers already configured.
 
 > Supported OS: **Linux**, including WSL2.
+> Built for **disposable sandboxes**: agents run unattended with permission checks bypassed (see [Notes and caveats](#notes-and-caveats)).
 
 ## Quickstart
 
@@ -99,7 +100,7 @@ SWARM_WORKERS="api:implementer ui:implementer reviewer:reviewer tester:tester" \
 ./scripts/swarm.sh down --purge           # also delete swarm/* branches
 ```
 
-Environment knobs: `SWARM_WORKERS`, `SWARM_BASE` (the branch worktrees start from; defaults to the current branch) and `SWARM_START_TIMEOUT_MS`.
+Environment knobs: `SWARM_WORKERS`, `SWARM_BASE` (the branch worktrees start from; defaults to the current branch), `SWARM_PERMISSION_MODE` (default `bypassPermissions`) and `SWARM_START_TIMEOUT_MS`.
 
 ## Adding a new role
 
@@ -122,7 +123,11 @@ scripts/
 
 ## Notes and caveats
 
-- Workers run with normal Claude Code permissions, so herdr shows them as **blocked** when they need approval. Switch to that pane to approve. The template doesn't use `--dangerously-skip-permissions`. If you want it, add it to the `herdr agent start … -- --agent <role>` line in `swarm.sh`, and only do so in a sandboxed machine.
+- **Sandbox only, fully unattended.** Every agent, the coordinator included, runs with `--permission-mode bypassPermissions`, so nothing waits for you to approve edits or commands. That is only safe on a disposable machine: a container or VM that holds no secrets you care about, ideally with network limited to what the agents need. For that reason `setup.sh`:
+  - sets `skipDangerousModePermissionPrompt: true` in `~/.claude/settings.json`, so new panes don't stop on the one-time warning dialog;
+  - when running as root, adds `export IS_SANDBOX=1` to `~/.bashrc` and `~/.profile`, because Claude Code refuses bypass mode as root without it.
+- To get approval prompts back, for example on your laptop, run `SWARM_PERMISSION_MODE=acceptEdits ./scripts/swarm.sh up` (or `default`). Workers then show as **blocked** in herdr until you approve in their pane.
+- The GitHub token in `.env` is reachable by every agent. In a sandbox, give it the narrowest scopes and a short expiry.
 - `swarm.sh` reads the new pane's id from the JSON that `herdr pane split` prints. If a future herdr release changes that output, update `pane_id_from_json`.
 
 ## License

@@ -75,6 +75,28 @@ if have npx; then
   fi
 fi
 
+# ---------------------------------------------------------------- unattended mode
+# Swarm agents run with bypassPermissions (see scripts/swarm.sh), because in a sandbox nobody
+# is there to approve edits. Pre-accept the one-time "bypass permissions" warning dialog,
+# otherwise every new pane would stop on it.
+bold "Unattended (sandbox) mode"
+USER_SETTINGS="$HOME/.claude/settings.json"
+mkdir -p "$HOME/.claude"
+[[ -s "$USER_SETTINGS" ]] || echo '{}' > "$USER_SETTINGS"
+tmp="$(mktemp)"
+jq '.skipDangerousModePermissionPrompt = true' "$USER_SETTINGS" > "$tmp" && mv "$tmp" "$USER_SETTINGS"
+ok "skipDangerousModePermissionPrompt=true in $USER_SETTINGS"
+
+# Claude Code refuses bypass mode as root unless IS_SANDBOX=1. herdr panes start login
+# shells, so put it in the shell profile where every pane inherits it.
+if [[ $EUID -eq 0 ]]; then
+  export IS_SANDBOX=1
+  for rc in "$HOME/.bashrc" "$HOME/.profile"; do
+    grep -qs '^export IS_SANDBOX=1' "$rc" || echo 'export IS_SANDBOX=1  # project_template: allow Claude bypass mode as root' >> "$rc"
+  done
+  ok "running as root: IS_SANDBOX=1 added to ~/.bashrc and ~/.profile"
+fi
+
 # ---------------------------------------------------------------- plugins
 bold "Claude Code plugins (from .claude/settings.json)"
 # Registering the marketplace explicitly matters on fresh machines: it is otherwise only
