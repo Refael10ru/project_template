@@ -155,7 +155,7 @@ scripts/
 - To get approval prompts back, for example on your laptop, run `SWARM_PERMISSION_MODE=acceptEdits ./scripts/swarm.sh up` (or `default`). Workers then show as **blocked** in herdr until you approve in their pane.
 - Never `export` a GitHub token in the `swarm` user's shell or put one in a `.env` file. Either would undo the isolation.
 - Edits to `.claude/` or `.mcp.json` reach workers only once they're committed, because worktrees check out HEAD. `swarm.sh up` warns about uncommitted changes there.
-- `swarm.sh` reads the new pane's id from the JSON that `herdr pane split` prints. If a future herdr release changes that output, update `pane_id_from_json`.
+- `swarm.sh` follows the herdr 0.9.x CLI: it reads new pane ids from `.result.pane.pane_id` and starts agents with `herdr agent start <name> --kind claude`.
 
 ## License
 

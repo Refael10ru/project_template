@@ -42,9 +42,10 @@ require_herdr_pane() {
   [[ "${HERDR_ENV:-}" == "1" ]] || die "run this from inside a herdr pane (start 'herdr' first)"
 }
 
-# Pull a pane id out of herdr's JSON output without depending on its exact shape.
+# herdr control commands print JSON; `pane split` returns the new pane at .result.pane.pane_id
+# and `agent get` includes the hosting pane's pane_id.
 pane_id_from_json() {
-  jq -r 'first(.. | objects | (.pane_id // .id // empty)) // empty'
+  jq -r '.result.pane.pane_id // first(.. | objects | .pane_id? // empty) // empty'
 }
 
 cmd_up() {
@@ -79,10 +80,19 @@ cmd_up() {
     direction=$([[ $direction == right ]] && echo down || echo right)
 
     # Each worker is an interactive Claude Code session running as its role's subagent.
-    herdr agent start "$name" --kind claude --pane "$pane" -- --agent "$role" "${CLAUDE_ARGS[@]}"
-    herdr agent wait "$name" --until idle --timeout "$TIMEOUT_MS" >/dev/null || true
+    # `agent start` needs the new pane's shell at its prompt, so retry briefly while it boots.
+    local tries=0
+    until herdr agent start "$name" --kind claude --pane "$pane" --timeout "$TIMEOUT_MS" \
+            -- --agent "$role" "${CLAUDE_ARGS[@]}" >/dev/null; do
+      herdr agent get "$name" >/dev/null 2>&1 && break   # started but not ready yet (agent_not_ready)
+      ((++tries < 5)) || die "could not start agent '$name' in pane $pane"
+      sleep 1
+    done
+    herdr agent wait "$name" --until idle --timeout "$TIMEOUT_MS" >/dev/null ||
+      die "agent '$name' did not become idle; inspect it with: herdr agent read $name"
     herdr agent prompt "$name" "Your swarm name is '$name' and your role is '$role' (.claude/agents/$role.md). \
-Your worktree is $wt on branch swarm/$name; base branch is $BASE. Reply 'ready' and wait for tasks from the coordinator."
+Your worktree is $wt on branch swarm/$name; base branch is $BASE. Reply 'ready' and wait for tasks from the coordinator." \
+      --wait --timeout "$TIMEOUT_MS" >/dev/null || echo "  (warning: $name did not acknowledge yet)" >&2
     echo "• $name ($role) → pane $pane, worktree ${wt#$ROOT/}"
   done
 
@@ -103,9 +113,10 @@ cmd_down() {
   local purge="${1:-}"
   for spec in $WORKERS; do
     local name="${spec%%:*}"
-    if herdr agent get "$name" >/dev/null 2>&1; then
-      herdr agent send-keys "$name" ctrl+c || true
-      herdr agent send-keys "$name" ctrl+c || true
+    local info pane
+    if info="$(herdr agent get "$name" 2>/dev/null)"; then
+      pane="$(pane_id_from_json <<<"$info")"
+      [[ -n "$pane" ]] && herdr pane close "$pane" >/dev/null && echo "• closed pane $pane ($name)"
     fi
     if [[ -d "$WT_DIR/$name" ]]; then
       git worktree remove --force "$WT_DIR/$name"
@@ -116,7 +127,6 @@ cmd_down() {
     fi
   done
   git worktree prune
-  echo "Close the now-empty worker panes in herdr when you're done."
 }
 
 case "${1:-}" in
