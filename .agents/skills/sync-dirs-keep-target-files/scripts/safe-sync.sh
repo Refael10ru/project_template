@@ -17,7 +17,7 @@
 #   -x, --exclude PAT    rsync exclude pattern (repeatable)
 #
 # One-shot only. For continuous sync use a tool with a built-in watch loop
-# (lsyncd, robocopy /MON, unison -repeat) - see SKILL.md.
+# (lsyncd, unison -repeat) - see SKILL.md.
 #
 # Exit codes: 0 ok | 1 usage/env error | 2 rsync failed | 3 a DST file went missing
 #             | 4 partial transfer (rsync 23) - DST is safe but not complete
@@ -45,11 +45,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ $# -eq 2 ] || die "usage: safe-sync.sh [options] SRC DST   (see --help)"
-command -v rsync >/dev/null || die "rsync not found (Debian/Ubuntu: apt install rsync; macOS: brew install rsync)"
-# macOS ships openrsync or rsync 2.6.9; this script is tested with rsync 3.x only.
+command -v rsync >/dev/null || die "rsync not found (apt install rsync / dnf install rsync)"
+# Tested with rsync 3.x only.
 rsync_ver=$(rsync --version 2>&1); rsync_ver=${rsync_ver%%$'\n'*}   # first line, no pipe (pipefail-safe)
 [[ $rsync_ver =~ rsync\ +version\ +v?[3-9] ]] \
-  || die "need rsync 3.x, found: $rsync_ver (macOS: brew install rsync, then put Homebrew's bin first in PATH)"
+  || die "need rsync 3.x, found: $rsync_ver"
 
 [ -d "$1" ] || die "source is not a directory: $1"
 mkdir -p "$2" || die "cannot create target: $2"
@@ -58,7 +58,7 @@ case "$DST/" in "$SRC/"*) die "target is the source or inside it: $DST" ;; esac
 case "$SRC/" in "$DST/"*) die "source is inside the target: $SRC" ;; esac
 
 # Lists every regular file and symlink under DST (relative, NUL-separated),
-# excluding the backup area. Works with GNU and BSD/macOS find.
+# excluding the backup area.
 list_dst_files() {
   (cd "$DST" && find . -path "./$BACKUP_NAME" -prune -o \( -type f -o -type l \) -print0)
 }

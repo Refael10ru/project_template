@@ -22,7 +22,7 @@ bash .agents/skills/install-skills/scripts/install-skills.sh             # insta
 | Option | Effect |
 |---|---|
 | (none) | Symlink each skill. `git pull` in the repo then updates every session; re-run only to pick up newly added skills |
-| `--copy` | Copy instead of symlinking (Windows Git Bash without Developer Mode, or a machine where the repo won't stay). Re-run after every pull |
+| `--copy` | Copy instead of symlinking, for when the repo checkout won't stay on the machine. Re-run after every pull |
 | `--force` | Replace a same-named skill that this repo did not install. The old one is moved to `<skills-folder>-replaced/` |
 | `--uninstall` | Remove only the skills installed from this repo |
 
@@ -32,5 +32,3 @@ Behaviour:
 - Override the target folders with `CLAUDE_SKILLS_DIR` and `AGENTS_SKILLS_DIR`. This is useful for testing against a temporary home.
 
 After installing, restart open sessions or start a new one. Check that the skills appear by asking "What skills are available?", or with `/skills` in Qwen Code.
-
-Native Windows without bash isn't covered by this script. Use WSL or Git Bash.

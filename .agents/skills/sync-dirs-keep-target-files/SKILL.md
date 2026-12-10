@@ -1,6 +1,6 @@
 ---
 name: sync-dirs-keep-target-files
-description: Use when keeping one directory synced to another (one-way source → target, once or continuously) where files that exist only in the target must never be deleted or lost - backups, mirrors, deploy/staging folders, USB/NAS/cloud copies. Covers rsync, lsyncd, rclone, robocopy and unison flags that delete, file-vs-folder name clashes, edits on the target side, and verifying nothing was lost.
+description: Use when keeping one directory synced to another (one-way source → target, once or continuously) where files that exist only in the target must never be deleted or lost - backups, mirrors, deploy/staging folders, USB/NAS/cloud copies. Covers rsync, lsyncd, rclone and unison flags (Linux) that delete, file-vs-folder name clashes, edits on the target side, and verifying nothing was lost.
 ---
 
 # Sync two directories without losing target files
@@ -18,7 +18,7 @@ A one-way sync that keeps target-only files is an **additive copy**: never pass 
 
 rsync's dry run (`-n -i`) does **not** show the file→directory replacement. The bundled script checks for it explicitly.
 
-## One-shot sync (Linux, macOS, WSL)
+## One-shot sync
 
 Use the bundled script `scripts/safe-sync.sh`, located in this skill's base directory. Always run it through `bash`:
 
@@ -42,7 +42,7 @@ The script's exit codes and what to do about each:
 | Code | Meaning | Next step |
 |---|---|---|
 | 0 | OK | Nothing |
-| 1 | Bad arguments, missing or old rsync (needs 3.x; macOS ships openrsync or 2.6.9, so `brew install rsync`), or SRC/DST overlap | Read the message |
+| 1 | Bad arguments, missing or old rsync (needs 3.x), or SRC/DST overlap | Read the message |
 | 4 | Partial (rsync 23). A dry run returns 4 when the real run would be partial | Read the errors (usually a file-vs-directory clash) and fix by hand |
 | 3 | A target file went missing | Stop and investigate |
 | 2 | rsync failed | Read the rsync error |
@@ -63,7 +63,7 @@ rsync -a -i -c --backup --backup-dir=.sync-backups/$(date +%Y%m%d-%H%M%S) --excl
 
 Don't hand-write `while inotifywait …; do rsync …; done`. Changes made while rsync is running fire no new event and are **missed** (reproduced). Use a tool whose watch loop is built in:
 
-**Linux: lsyncd** (inotify + rsync). Tested: target-only files kept, deletes and renames in the source are not propagated, a clashing target file is backed up, and changes made during a sync are still picked up. `delete = false` is **mandatory**, because lsyncd's default (`true`) runs rsync with `--delete`. `"startup"` and `"running"` also delete.
+**lsyncd** (inotify + rsync). Tested: target-only files kept, deletes and renames in the source are not propagated, a clashing target file is backed up, and changes made during a sync are still picked up. `delete = false` is **mandatory**, because lsyncd's default (`true`) runs rsync with `--delete`. `"startup"` and `"running"` also delete.
 
 Install it with `apt install lsyncd` (Debian/Ubuntu) or `dnf install lsyncd` (Fedora/RHEL, from EPEL). The config path depends on the distro: `/etc/lsyncd/lsyncd.conf.lua` on Debian/Ubuntu, `/etc/lsyncd.conf` on RHEL; check the unit with `systemctl cat lsyncd`. Create the log folder with `mkdir -p /var/log/lsyncd`, try the config in the foreground with `lsyncd -nodaemon <conf>`, then start it with `systemctl enable --now lsyncd`.
 
@@ -83,18 +83,7 @@ sync {
 
 The lsyncd backup folder name is fixed for the daemon's lifetime, so a second replacement of the same path overwrites the first backup. If people edit files on the target, add `"--update"` to `_extra`. Then target edits are never overwritten, and the backup only catches file-vs-folder clashes. Large trees may need a higher `fs.inotify.max_user_watches`.
 
-**Windows: robocopy** (from Microsoft's documentation, not run here). Leave out `/MIR` and `/PURGE`, which are the flags that delete "extra" destination files.
-
-```bat
-robocopy "C:\Work" "D:\Mirror\Work" /E /XO /COPY:DAT /DCOPY:T /R:2 /W:5 /L
-```
-
-- Remove `/L` (list only) after checking the output. `/XO` skips files that are older in the source, so a newer target edit survives.
-- For the built-in loop, add `/MOT:1`, which re-checks every minute and copies if anything changed. `/MON:n` re-runs only after **more than** n changes, so on its own it can sit on a single change. With either flag robocopy never exits, so start it once, at logon or startup, from Task Scheduler.
-- Exit codes 0–7 mean success and **8 or higher** means failure.
-- Robocopy has no backup-on-overwrite.
-
-**Any OS: unison** (tested, one-shot). unison is two-way by design, so pin it to one direction and forbid deletes:
+**unison** (tested, one-shot). unison is two-way by design, so pin it to one direction and forbid deletes:
 
 ```bash
 unison SRC DST -batch -force SRC -nodeletion DST -nodeletion SRC -noupdate SRC -nocreation SRC \
@@ -113,7 +102,6 @@ unison SRC DST -batch -force SRC -nodeletion DST -nodeletion SRC -noupdate SRC -
 | rsync | no delete flags | `--delete*`, `--del`, `--delete-excluded`; `--remove-source-files` deletes the *source* |
 | rclone | `rclone copy SRC DST [--update] [--backup-dir REMOTE:path]` | `rclone sync`, `rclone bisync` |
 | lsyncd | `delete = false` | default, `"startup"`, `"running"` |
-| robocopy | `/E` | `/MIR`, `/PURGE` |
 | unison | flags above | default two-way mode |
 
 Verify an rclone target with `rclone check SRC DST --one-way`, which checks that every source file is in DST with the same content and ignores DST-only files. rclone was tested here local-to-local only, not against cloud remotes. It errors instead of replacing a target file with a directory, and keeps the file. Its `--backup-dir` must be on the same remote as DST and outside it.

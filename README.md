@@ -1,6 +1,6 @@
 # project_template
 
-Agent skills that work in both **Claude Code** and **Qwen Code**.
+Agent skills for **Linux** that work in both **Claude Code** and **Qwen Code**.
 
 - `.agents/skills/<name>/` — one folder per skill (`SKILL.md` + its own scripts). Qwen Code reads this natively.
 - `.claude/skills/<name>` — symlinks to the above, for Claude Code.
@@ -10,7 +10,7 @@ Agent skills that work in both **Claude Code** and **Qwen Code**.
 
 | Skill | Use when |
 |---|---|
-| `sync-dirs-keep-target-files` | One-way sync of a directory where files only in the target must never be lost (rsync, lsyncd, rclone, robocopy, unison) |
+| `sync-dirs-keep-target-files` | One-way sync of a directory where files only in the target must never be lost (rsync, lsyncd, rclone, unison) |
 | `install-skills` | Installing this repo's skills into `~/.claude/skills` and `~/.agents/skills` for all local sessions |
 
 ## Install on your machine
@@ -21,4 +21,4 @@ cd project_template
 bash .agents/skills/install-skills/scripts/install-skills.sh
 ```
 
-Skills are installed as symlinks, so `git pull` keeps them up to date. Use `--copy` where symlinks are not available.
+Skills are installed as symlinks, so `git pull` keeps them up to date. Use `--copy` if the repo checkout won't stay on the machine.

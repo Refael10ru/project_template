@@ -6,9 +6,8 @@
 #   ~/.claude/skills/<name>  -> repo skill   (Claude Code personal skills)
 #   ~/.agents/skills/<name>  -> repo skill   (Qwen Code reads this natively; so do
 #                                             other agents that use ~/.agents)
-# Symlinks mean a `git pull` in the repo updates every session. Use --copy where
-# symlinks are unavailable (e.g. Windows Git Bash without Developer Mode); then
-# re-run after pulling.
+# Symlinks mean a `git pull` in the repo updates every session. Use --copy if the
+# repo checkout won't stay on the machine; then re-run after pulling.
 #
 # Usage: bash .agents/skills/install-skills/scripts/install-skills.sh [--copy] [--force] [--uninstall] [--dry-run]
 #   --copy       copy folders instead of symlinking
