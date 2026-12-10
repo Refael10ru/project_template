@@ -10,7 +10,7 @@ Agent skills for **Linux** that work in both **Claude Code** and **Qwen Code**.
 
 | Skill | Use when |
 |---|---|
-| `sync-dirs-keep-target-files` | One-way sync of a directory where files only in the target must never be lost (rsync, lsyncd, rclone, unison) |
+| `sync-dirs-keep-target-files` | Continuous one-way directory sync with lsyncd + a no-delete rsync wrapper; files only in the target are never lost |
 | `install-skills` | Installing this repo's skills into `~/.claude/skills` and `~/.agents/skills` for all local sessions |
 
 ## Install on your machine

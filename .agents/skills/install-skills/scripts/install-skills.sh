@@ -42,7 +42,7 @@ run() { if [ "$dry" = 1 ]; then echo "  would: $*"; else "$@"; fi; }
 ours() {
   local t=$1
   if [ -L "$t" ]; then
-    case "$(readlink "$t")" in "$SRC_DIR"/*) return 0 ;; esac
+    case "$(readlink -f "$t")" in "$SRC_DIR"/*) return 0 ;; esac
     return 1
   fi
   [ -f "$t/$MARK" ] && [ "$(cat "$t/$MARK")" = "$REPO" ]
@@ -77,7 +77,7 @@ for dir in "${TARGETS[@]}"; do
     if [ "$mode" = link ]; then
       run ln -s "$skill" "$t"
     else
-      run cp -R "$skill" "$t"
+      run cp -a "$skill" "$t"
       [ "$dry" = 1 ] || echo "$REPO" > "$t/$MARK"
     fi
     echo "  $mode $name"; installed=$((installed+1))

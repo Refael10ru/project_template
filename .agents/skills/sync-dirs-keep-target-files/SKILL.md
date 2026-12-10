@@ -1,117 +1,81 @@
 ---
 name: sync-dirs-keep-target-files
-description: Use when keeping one directory synced to another (one-way source → target, once or continuously) where files that exist only in the target must never be deleted or lost - backups, mirrors, deploy/staging folders, USB/NAS/cloud copies. Covers rsync, lsyncd, rclone and unison flags (Linux) that delete, file-vs-folder name clashes, edits on the target side, and verifying nothing was lost.
+description: Use when a directory on Linux must be kept synced to another directory (one-way source → target, continuously or once) and files that exist only in the target must never be deleted or lost - backups, mirrors, deploy/staging folders, USB or NAS copies. Covers lsyncd and rsync setup, delete flags, file-vs-folder name clashes, edits made on the target side, and verifying nothing was lost.
 ---
 
-# Sync two directories without losing target files
+# Sync two directories with lsyncd, never losing target files
 
-## Core rule
+**Tools:** lsyncd watches the source with inotify and runs rsync after every change; at startup it does a full sync. The bundled wrapper `scripts/rsync-keep.sh` (in this skill's base directory) is used as lsyncd's rsync. Together they guarantee:
 
-A one-way sync that keeps target-only files is an **additive copy**: never pass a delete flag, and **back up every target file the copy replaces**. "No `--delete`" alone is not enough. rsync still destroys target data in two cases that were reproduced while writing this skill:
+- files that exist only in the target are never deleted;
+- every target file that a sync overwrites or replaces is first moved to `TARGET/.sync-backups/<time>-<pid>/`, a new folder for each run;
+- any delete option makes the wrapper exit with an error instead of syncing.
 
-| Case | What rsync does without `--delete` | Protection |
-|---|---|---|
-| Target has a **file** `x`, source has a **directory** `x` | Silently removes the target file to make the directory | `--backup --backup-dir=…` keeps it (`-u` and `--ignore-existing` do not) |
-| Target file edited, same path changed in source | Overwrites the target edit | `--backup` keeps it; `-u` skips files newer in target |
-| Source edit with **same size and same mtime second** as target | **Skips it** (quick check), sync silently incomplete | `-c` (checksum) |
-| Target has a **non-empty directory** `x`, source has a **file** `x` | Error, exit **23**, file not copied (an *empty* directory is just replaced) | Resolve by hand; never "fix" with `--delete` |
+Why the wrapper is needed, all reproduced on Linux:
 
-rsync's dry run (`-n -i`) does **not** show the file→directory replacement. The bundled script checks for it explicitly.
-
-## One-shot sync
-
-Use the bundled script `scripts/safe-sync.sh`, located in this skill's base directory. Always run it through `bash`:
-
-```bash
-bash <skill-dir>/scripts/safe-sync.sh -n SRC DST     # 1. preview, changes nothing
-bash <skill-dir>/scripts/safe-sync.sh -c SRC DST     # 2. sync
-```
-
-It runs `rsync -a -i --backup --backup-dir=.sync-backups/<timestamp>-<pid>` with no delete flags. It reports name clashes first. Afterwards it proves that every file that was in DST before the run is still in DST or in that run's backup folder.
-
-| Option | Use when |
+| Problem | Without the wrapper |
 |---|---|
-| `-n` | Always, first |
-| `-c` | Edits may keep the same size and mtime (generated files, fast scripted writes, restored archives) |
-| `-u` | Target-side edits must stay in place, even if the source changed later (see below) |
-| `--fat` | Target is FAT/exFAT/SMB without unix permissions. Uses `-rt --modify-window=2`; symlinks are skipped with a "skipping non-regular file" note |
-| `-x PAT` | Exclude a pattern (repeatable) |
+| lsyncd's default `delete = true` (and `"startup"`, `"running"`) | Runs rsync with `--delete`; target-only files are removed |
+| Source has a directory `x`, target has a file `x` | rsync removes the target file even **without** `--delete`, and the dry run does not show it |
+| Someone edited a file on the target, then the source changed | The edit is overwritten |
+| lsyncd with a fixed `--backup-dir` | Each later backup of a path overwrites the previous one |
 
-The script's exit codes and what to do about each:
+## Setup
 
-| Code | Meaning | Next step |
-|---|---|---|
-| 0 | OK | Nothing |
-| 1 | Bad arguments, missing or old rsync (needs 3.x), or SRC/DST overlap | Read the message |
-| 4 | Partial (rsync 23). A dry run returns 4 when the real run would be partial | Read the errors (usually a file-vs-directory clash) and fix by hand |
-| 3 | A target file went missing | Stop and investigate |
-| 2 | rsync failed | Read the rsync error |
+1. Install the tools: `apt install lsyncd rsync` on Debian/Ubuntu, or `dnf install epel-release && dnf install lsyncd rsync` on Fedora/RHEL.
+2. Install the wrapper: `install -m 755 <skill-dir>/scripts/rsync-keep.sh /usr/local/bin/rsync-keep`
+3. Preview what the first sync will copy (changes nothing). The trailing slash on SRC is required: `SRC/` means "the contents of SRC".
+   ```bash
+   rsync-keep -a -n -i /srv/photos/ /mnt/backup/photos/
+   ```
+   A line starting `>f` is a file that will be copied. A target file that gets overwritten is moved to `.sync-backups/`.
+4. Write the config. Find the path the service reads with `systemctl cat lsyncd`: it is `/etc/lsyncd/lsyncd.conf.lua` on Debian/Ubuntu and `/etc/lsyncd.conf` on Fedora/RHEL.
+   - On Debian the service **exits silently when that file is missing**.
+   - Create the log folder first: `mkdir -p /var/log/lsyncd`.
+   ```lua
+   settings {
+     logfile    = "/var/log/lsyncd/lsyncd.log",
+     statusFile = "/var/log/lsyncd/lsyncd.status",
+   }
+   sync {
+     default.rsync,
+     source  = "/srv/photos/",
+     target  = "/mnt/backup/photos/",
+     delete  = false,                                  -- REQUIRED; the default (true) deletes
+     delay   = 5,                                      -- seconds to collect events per batch
+     exclude = { "/.sync-backups/" },
+     rsync   = { binary = "/usr/local/bin/rsync-keep", archive = true },
+   }
+   -- one sync { } block per source/target pair
+   ```
+   Add `update = true` inside `rsync = { }` only if target-side edits should win over later source changes. Those files then stay different from the source.
+5. Test in the foreground: `lsyncd -nodaemon <config>`. Wait for `Startup of <src> -> <dst> finished.`, then press Ctrl-C.
+   - `Error: Failure on startup` means rsync or the wrapper failed. A delete setting in the config produces this.
+6. Run it as a service: `systemctl enable --now lsyncd`. Check it with `systemctl status lsyncd` and `tail /var/log/lsyncd/lsyncd.log`.
+7. For large trees, check `sysctl fs.inotify.max_user_watches`. You need at least one watch per directory. To raise it:
+   ```bash
+   echo fs.inotify.max_user_watches=524288 > /etc/sysctl.d/90-lsyncd.conf && sysctl --system
+   ```
 
-**Default vs `-u`:** By default the source wins, and the target's previous version is saved in the backup folder. Nothing is lost, and the target matches the source. With `-u`, a newer target file is left in place, so the source change never arrives. The run still exits 0, and the completeness check below lists those files. Use `-u` only if the user says target edits should win.
+**One-off sync, without the service:** `rsync-keep -a -i -c SRC/ DST/`. `-c` compares contents, which catches source edits that kept the same size and timestamp; rsync's default quick check skips those. Exit 0 means OK, 24 means source files vanished during the copy (harmless), 23 means a partial transfer. A partial transfer usually means the source has a file `x` where the target has a non-empty directory `x`: rename it by hand.
 
-Replaced target files are saved in `DST/.sync-backups/<run>/`. The script never prunes them; tell the user they exist.
+## Never use
 
-If the script can't be used, run the same rsync command by hand. A **trailing slash on SRC is required**: `SRC/` copies the contents of SRC, while `SRC` creates `DST/SRC/`.
-
-```bash
-rsync -a -i -c --backup --backup-dir=.sync-backups/$(date +%Y%m%d-%H%M%S) --exclude=/.sync-backups/ SRC/ DST/
-```
-
-`--backup-dir` is relative to DST. rsync exit 24 (source files vanished during the copy) is harmless. Exit 23 means a partial transfer.
-
-## Continuous sync: use a tool with a built-in watch loop
-
-Don't hand-write `while inotifywait …; do rsync …; done`. Changes made while rsync is running fire no new event and are **missed** (reproduced). Use a tool whose watch loop is built in:
-
-**lsyncd** (inotify + rsync). Tested: target-only files kept, deletes and renames in the source are not propagated, a clashing target file is backed up, and changes made during a sync are still picked up. `delete = false` is **mandatory**, because lsyncd's default (`true`) runs rsync with `--delete`. `"startup"` and `"running"` also delete.
-
-Install it with `apt install lsyncd` (Debian/Ubuntu) or `dnf install lsyncd` (Fedora/RHEL, from EPEL). The config path depends on the distro: `/etc/lsyncd/lsyncd.conf.lua` on Debian/Ubuntu, `/etc/lsyncd.conf` on RHEL; check the unit with `systemctl cat lsyncd`. Create the log folder with `mkdir -p /var/log/lsyncd`, try the config in the foreground with `lsyncd -nodaemon <conf>`, then start it with `systemctl enable --now lsyncd`.
-
-```lua
-settings { logfile = "/var/log/lsyncd/lsyncd.log", statusFile = "/var/log/lsyncd/lsyncd.status" }
-sync {
-  default.rsync,
-  source = "/srv/photos/",
-  target = "/mnt/backup/photos/",
-  delete = false,                       -- REQUIRED
-  delay  = 5,                           -- seconds to batch events
-  exclude = { ".sync-backups" },
-  rsync = { archive = true,
-            _extra = { "--backup", "--backup-dir=.sync-backups/lsyncd", "--exclude=/.sync-backups/" } },
-}
-```
-
-The lsyncd backup folder name is fixed for the daemon's lifetime, so a second replacement of the same path overwrites the first backup. If people edit files on the target, add `"--update"` to `_extra`. Then target edits are never overwritten, and the backup only catches file-vs-folder clashes. Large trees may need a higher `fs.inotify.max_user_watches`.
-
-**unison** (tested, one-shot). unison is two-way by design, so pin it to one direction and forbid deletes:
-
-```bash
-unison SRC DST -batch -force SRC -nodeletion DST -nodeletion SRC -noupdate SRC -nocreation SRC \
-  -times -backup 'Name *' -backuploc central -backupdir /path/outside/both/roots/unison-backups -repeat 60
-```
-
-- Paths in `-force`, `-nodeletion`, `-noupdate` and `-nocreation` must be written exactly as the roots.
-- Put `-backupdir` outside both SRC and DST, or unison will sync the backups too.
-- `-repeat watch` needs `unison-fsmonitor`; `-repeat 60` polls instead.
-- Every run reports target-only files as "skipped: would delete …" and **exits 1**. That is expected, not a failure.
-
-## Other tools: which command, which flag deletes
-
-| Tool | Safe | Deletes target-only files (never use here) |
-|---|---|---|
-| rsync | no delete flags | `--delete*`, `--del`, `--delete-excluded`; `--remove-source-files` deletes the *source* |
-| rclone | `rclone copy SRC DST [--update] [--backup-dir REMOTE:path]` | `rclone sync`, `rclone bisync` |
-| lsyncd | `delete = false` | default, `"startup"`, `"running"` |
-| unison | flags above | default two-way mode |
-
-Verify an rclone target with `rclone check SRC DST --one-way`, which checks that every source file is in DST with the same content and ignores DST-only files. rclone was tested here local-to-local only, not against cloud remotes. It errors instead of replacing a target file with a directory, and keeps the file. Its `--backup-dir` must be on the same remote as DST and outside it.
+| Instead of | Because |
+|---|---|
+| `rsync --delete*`, `--remove-source-files` | Deletes files in the target (or the source) |
+| lsyncd `delete = true` / `"startup"` / `"running"`, or no `delete` line | Runs rsync with `--delete` |
+| `rclone sync`, `rclone bisync` | Deletes target-only files (`rclone copy` does not) |
+| `while inotifywait …; do rsync …; done` | Changes made while rsync runs fire no event and are missed. lsyncd keeps watching during a sync |
 
 ## Verify
 
-1. **Complete:** `rsync -a -n -i -c SRC/ DST/` prints nothing, apart from paths you excluded, newer target files under `-u`, and unresolved clashes.
-2. **Nothing lost:** `safe-sync.sh` checks this on every run. When running rsync by hand, snapshot the DST file list beforehand and confirm each listed file still exists in DST or in the backup folder. Checking only that each path still exists is **not** enough, because a file replaced by a directory keeps its path.
+- **Target is complete:** `rsync -a -n -i -c --exclude=/.sync-backups/ SRC/ DST/` prints nothing, apart from files kept on purpose by `update = true` and unresolved file-vs-directory clashes.
+- **Nothing in the target was lost:** list the target before enabling the sync with `(cd DST && find . -path ./.sync-backups -prune -o -type f -print | sort) > /root/dst-before.txt`. Afterwards, every listed file must still be a file in `DST/` or in some `DST/.sync-backups/*/`. Checking only that each path still exists is not enough, because a file replaced by a directory keeps its path.
 
-## Expected side effects to tell the user
+## Tell the user
 
-- Renamed or deleted files and folders in SRC stay in DST under their old names, so DST keeps growing. List candidates with `rsync -a -n -i --delete --exclude=/.sync-backups/ SRC/ DST/ | grep '^\*deleting'`. That is a dry run (`-n`), so it is safe. This list contains **both** stale old names **and** genuine target-only files, so the user picks which to remove and deletes them by hand. Never hand the whole list to `rm`.
-- `.sync-backups/` accumulates until someone prunes it.
+- Files deleted or renamed in the source stay in the target under their old names, so the target only grows.
+  - To list candidates for cleanup without changing anything: `rsync -a -n -i --delete --exclude=/.sync-backups/ SRC/ DST/ | grep '^\*deleting'`
+  - That list also contains the genuine target-only files, so the user deletes what they choose by hand.
+- `.sync-backups/` grows with every overwrite and is never pruned automatically. Any pruning is the user's decision, because backups can hold the only copy of a target-side edit.

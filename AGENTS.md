@@ -8,6 +8,7 @@ Skills target **Linux only**: bash, GNU coreutils/findutils, systemd, and apt or
 - Don't write macOS or Windows instructions, commands, tools, or notes on how to install them (Homebrew, robocopy, PowerShell, `.bat`, WSL or Git Bash workarounds).
 - Don't add BSD/macOS compatibility workarounds. GNU-only options are fine.
 - If a tool exists only on macOS or Windows, leave it out of the skill.
+- Prefer one established Linux tool, installed from the distro (apt/dnf) and run as a systemd service where it is long-running, over hand-written loops or a survey of alternatives. Example: the sync skill teaches lsyncd, not a custom inotify loop. A bundled script is for what the tool lacks, such as a safety wrapper.
 - Test everything on Linux.
 
 ## Skills must work in both Claude Code and Qwen Code
