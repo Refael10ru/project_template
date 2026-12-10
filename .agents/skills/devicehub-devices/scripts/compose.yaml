@@ -1,0 +1,35 @@
+# Minimal single-node DeviceHub for local testing (from the repo's docker-compose-api-tests.yaml).
+# DeviceHub talks to the HOST's adb server (adb -a start-server), so the phone stays
+# plugged into your machine and no privileged USB container is needed.
+name: devicehub-local
+
+services:
+  mongo1:
+    image: mongo:6.0.10
+    hostname: mongo1
+    entrypoint: ["mongod", "--replSet", "myReplicaSet", "--bind_ip", "localhost,mongo1"]
+
+  mongosetup:
+    image: mongo:6.0.10
+    depends_on: [mongo1]
+    volumes: ["./mongo_setup.sh:/scripts/mongo_setup.sh:ro"]
+    restart: "no"
+    entrypoint: ["bash", "/scripts/mongo_setup.sh"]
+
+  devicehub:
+    image: vkcom/devicehub:${DEVICEHUB_TAG:-latest}
+    extra_hosts: ["host.docker.internal:host-gateway"]  # lets the container reach the host adb server
+    ports:
+      - "127.0.0.1:7100:7100"            # web UI + REST API
+      - "127.0.0.1:7400-7500:7400-7500"  # per-device ports (remote adb connect)
+    environment:
+      - MONGODB_PORT_27017_TCP=mongodb://mongo1:27017
+      - STF_ADMIN_EMAIL=administrator@fakedomain.com
+      - STF_ADMIN_NAME=administrator
+    command: >
+      stf local
+      --adb-host host.docker.internal --adb-port 5037
+      --public-ip 127.0.0.1
+      --provider-min-port 7400 --provider-max-port 7500
+    depends_on:
+      mongosetup: {condition: service_completed_successfully}

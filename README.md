@@ -11,6 +11,7 @@ Agent skills for **Linux** that work in both **Claude Code** and **Qwen Code**.
 | Skill | Use when |
 |---|---|
 | `sync-dirs-keep-target-files` | Continuous one-way directory sync with lsyncd + a no-delete rsync wrapper; files only in the target are never lost |
+| `devicehub-devices` | Finding, locking, adb-connecting, rebooting and releasing Android devices on a DeviceHub farm; full REST endpoint reference and a local test server |
 | `install-skills` | Installing this repo's skills into `~/.claude/skills` and `~/.agents/skills` for all local sessions |
 
 ## Install on your machine
