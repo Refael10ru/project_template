@@ -21,4 +21,6 @@ cd project_template
 bash .agents/skills/install-skills/scripts/install-skills.sh
 ```
 
-Skills are installed as symlinks, so `git pull` keeps them up to date. To install on another Linux machine, build an artifact with `--pack skills.tar.gz` or push straight over ssh with `--remote user@host` (see `.agents/skills/install-skills/SKILL.md`).
+Skills are installed as symlinks, so `git pull` keeps them up to date.
+
+To install on another Linux machine, build an archive with `--pack skills.tar.gz`, then on that machine run `tar -xzf skills.tar.gz && bash project_template/install.sh`. Or push straight over ssh with `--remote user@host`. See `.agents/skills/install-skills/SKILL.md`.

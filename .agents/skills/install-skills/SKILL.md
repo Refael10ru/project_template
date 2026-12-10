@@ -30,21 +30,20 @@ bash .agents/skills/install-skills/scripts/install-skills.sh             # insta
 
 ```bash
 I=.agents/skills/install-skills/scripts/install-skills.sh
-bash $I --pack skills.tar.gz          # build the artifact (works from the repo or from an installed copy)
+bash $I --pack skills.tar.gz          # build the artifact
 bash $I --remote user@host            # or: pack + ssh + install in one step
 ```
 
-- **The artifact** is one top folder, `<repo-name>/`, holding `.agents/skills/`, `AGENTS.md`, `README.md`, `LICENSE` and a `VERSION` file (from `git describe`). The installer is inside it.
-- **On a machine that only has the file:**
+- **The artifact** is one top folder, `<repo-name>/`, with **`skills/`** (one visible folder per skill), `install.sh`, `AGENTS.md`, `README.md`, `LICENSE` and a `VERSION` file from `git describe`. In the repo the skills live in the hidden `.agents/skills/`; the artifact uses a visible `skills/` so they show up in a file manager.
+- **On the other machine:**
   ```bash
-  bash <(tar -xzOf skills.tar.gz <repo-name>/.agents/skills/install-skills/scripts/install-skills.sh) --from skills.tar.gz
+  tar -xzf skills.tar.gz && bash <repo-name>/install.sh
   ```
-- **What `--from` does:** it unpacks into `~/.local/share/agent-skills/<repo-name>/` (override with `SKILLS_STORE`), replacing an older unpack, and links the skills from there. You can delete the downloaded file afterwards. Installing a newer artifact updates every session.
+  `install.sh` accepts `--dry-run`, `--force`, `--copy` and `--uninstall`.
+- **What it does:** it copies the folder to `~/.local/share/agent-skills/<repo-name>/` (override with `SKILLS_STORE`), replacing an older copy, and links the skills from there. You can delete the download afterwards. Installing a newer artifact updates every session, and dead links from older layouts are replaced.
+- `--from skills.tar.gz` installs straight from the archive without unpacking it first.
 - **`--remote` needs** only ssh, bash, tar and gzip on the host. Put ssh options in `SKILLS_SSH`, for example `SKILLS_SSH="ssh -p 2222"`. `--copy`, `--force` and `--dry-run` are passed through.
-- **Uninstall on the remote host:**
-  ```bash
-  ssh user@host bash .local/share/agent-skills/<repo-name>/.agents/skills/install-skills/scripts/install-skills.sh --uninstall
-  ```
+- **Uninstall** (local or over ssh): `bash ~/.local/share/agent-skills/<repo-name>/install.sh --uninstall`
 
 Behaviour:
 - A skill of the same name that this repo did not install is **skipped**, never overwritten, unless you pass `--force`.
