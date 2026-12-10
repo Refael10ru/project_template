@@ -21,4 +21,4 @@ cd project_template
 bash .agents/skills/install-skills/scripts/install-skills.sh
 ```
 
-Skills are installed as symlinks, so `git pull` keeps them up to date. Use `--copy` if the repo checkout won't stay on the machine.
+Skills are installed as symlinks, so `git pull` keeps them up to date. To install on another Linux machine, build an artifact with `--pack skills.tar.gz` or push straight over ssh with `--remote user@host` (see `.agents/skills/install-skills/SKILL.md`).

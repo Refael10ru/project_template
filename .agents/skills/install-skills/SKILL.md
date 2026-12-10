@@ -1,6 +1,6 @@
 ---
 name: install-skills
-description: Use when the skills in this repository should be available in every local Claude Code or Qwen Code session on this computer, not just inside the repo - installing, updating, reinstalling or uninstalling them into the user's home skill folders, or when a repo skill is missing in another project.
+description: Use when the skills in this repository should be available in every Claude Code or Qwen Code session on this computer or on another Linux machine - installing, updating or uninstalling them in the user's home skill folders, packing them into a .tar.gz artifact, installing from such an artifact, or installing over ssh on a remote host.
 ---
 
 # Install this repo's skills on the host machine
@@ -25,6 +25,26 @@ bash .agents/skills/install-skills/scripts/install-skills.sh             # insta
 | `--copy` | Copy instead of symlinking, for when the repo checkout won't stay on the machine. Re-run after every pull |
 | `--force` | Replace a same-named skill that this repo did not install. The old one is moved to `<skills-folder>-replaced/` |
 | `--uninstall` | Remove only the skills installed from this repo |
+
+## Install on another machine (artifact)
+
+```bash
+I=.agents/skills/install-skills/scripts/install-skills.sh
+bash $I --pack skills.tar.gz          # build the artifact (works from the repo or from an installed copy)
+bash $I --remote user@host            # or: pack + ssh + install in one step
+```
+
+- **The artifact** is one top folder, `<repo-name>/`, holding `.agents/skills/`, `AGENTS.md`, `README.md`, `LICENSE` and a `VERSION` file (from `git describe`). The installer is inside it.
+- **On a machine that only has the file:**
+  ```bash
+  bash <(tar -xzOf skills.tar.gz <repo-name>/.agents/skills/install-skills/scripts/install-skills.sh) --from skills.tar.gz
+  ```
+- **What `--from` does:** it unpacks into `~/.local/share/agent-skills/<repo-name>/` (override with `SKILLS_STORE`), replacing an older unpack, and links the skills from there. You can delete the downloaded file afterwards. Installing a newer artifact updates every session.
+- **`--remote` needs** only ssh, bash, tar and gzip on the host. Put ssh options in `SKILLS_SSH`, for example `SKILLS_SSH="ssh -p 2222"`. `--copy`, `--force` and `--dry-run` are passed through.
+- **Uninstall on the remote host:**
+  ```bash
+  ssh user@host bash .local/share/agent-skills/<repo-name>/.agents/skills/install-skills/scripts/install-skills.sh --uninstall
+  ```
 
 Behaviour:
 - A skill of the same name that this repo did not install is **skipped**, never overwritten, unless you pass `--force`.
