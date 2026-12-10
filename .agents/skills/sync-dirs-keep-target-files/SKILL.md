@@ -28,8 +28,12 @@ Why the wrapper is needed, all reproduced on Linux:
    ```bash
    rsync-keep -a -n -i /srv/photos/ /mnt/backup/photos/
    ```
-   A line starting `>f` is a file that will be copied. A target file that gets overwritten is moved to `.sync-backups/`.
-4. Write the config. Find the path the service reads with `systemctl cat lsyncd`: it is `/etc/lsyncd/lsyncd.conf.lua` on Debian/Ubuntu and `/etc/lsyncd.conf` on Fedora/RHEL.
+   A line starting `>f` is a file that will be copied. The preview does **not** show target files that will be moved to `.sync-backups/`. In particular, `cd+++ x/` can mean a target *file* `x` is about to be replaced by a directory. Check those paths in the target.
+4. Record the target's current files, before any sync, so you can prove later that nothing was lost. Use one list per sync pair:
+   ```bash
+   (cd /mnt/backup/photos && find . -path ./.sync-backups -prune -o -type f -printf '%P\n' | sort) > /var/tmp/photos-before.txt
+   ```
+5. Write the config. Find the path the service reads with `systemctl cat lsyncd`: it is `/etc/lsyncd/lsyncd.conf.lua` on Debian/Ubuntu and `/etc/lsyncd.conf` on Fedora/RHEL.
    - On Debian the service **exits silently when that file is missing**.
    - Create the log folder first: `mkdir -p /var/log/lsyncd`.
    ```lua
@@ -49,10 +53,10 @@ Why the wrapper is needed, all reproduced on Linux:
    -- one sync { } block per source/target pair
    ```
    Add `update = true` inside `rsync = { }` only if target-side edits should win over later source changes. Those files then stay different from the source.
-5. Test in the foreground: `lsyncd -nodaemon <config>`. Wait for `Startup of <src> -> <dst> finished.`, then press Ctrl-C.
+6. Test in the foreground: `lsyncd -nodaemon <config>`. Wait for `Startup of <src> -> <dst> finished.`, then press Ctrl-C.
    - `Error: Failure on startup` means rsync or the wrapper failed. A delete setting in the config produces this.
-6. Run it as a service: `systemctl enable --now lsyncd`. Check it with `systemctl status lsyncd` and `tail /var/log/lsyncd/lsyncd.log`.
-7. For large trees, check `sysctl fs.inotify.max_user_watches`. You need at least one watch per directory. To raise it:
+7. Run it as a service: `systemctl enable --now lsyncd`. Check it with `systemctl status lsyncd` and `tail /var/log/lsyncd/lsyncd.log`. Without systemd, run `lsyncd <config>`: it daemonizes unless `-nodaemon` is given. To stop it, send `kill -TERM <pid>`; it logs `TERM signal, fading` and exits a few seconds later, after the running rsync finishes.
+8. For large trees, check `sysctl fs.inotify.max_user_watches`. You need at least one watch per directory. To raise it:
    ```bash
    echo fs.inotify.max_user_watches=524288 > /etc/sysctl.d/90-lsyncd.conf && sysctl --system
    ```
@@ -70,11 +74,17 @@ Why the wrapper is needed, all reproduced on Linux:
 
 ## Verify
 
-- **Target is complete:** `rsync -a -n -i -c --exclude=/.sync-backups/ SRC/ DST/` prints nothing, apart from files kept on purpose by `update = true` and unresolved file-vs-directory clashes.
-- **Nothing in the target was lost:** list the target before enabling the sync with `(cd DST && find . -path ./.sync-backups -prune -o -type f -print | sort) > /root/dst-before.txt`. Afterwards, every listed file must still be a file in `DST/` or in some `DST/.sync-backups/*/`. Checking only that each path still exists is not enough, because a file replaced by a directory keeps its path.
+- **Target is complete:** `rsync -a -n -i -c --exclude=/.sync-backups/ SRC/ DST/` prints nothing, apart from files kept on purpose by `update = true` and paths where the source has a file but the target has a non-empty directory (rsync exit 23; rename by hand).
+- **Nothing in the target was lost:** every file in the list from step 4 must still be a file in DST or in a backup folder. This prints nothing when all is well:
+  ```bash
+  DST=/mnt/backup/photos
+  while IFS= read -r f; do [ -f "$DST/$f" ] || ls "$DST"/.sync-backups/*/"$f" >/dev/null 2>&1 || echo "LOST: $f"; done < /var/tmp/photos-before.txt
+  ```
+  Checking only that each path still exists is not enough, because a file replaced by a directory keeps its path.
 
 ## Tell the user
 
+- The first sync makes the target match the source. Target files that differ, including target-side edits and files where the source has a directory, are moved into `.sync-backups/<run>/`, not left in place. With `update = true`, newer target files stay in place instead.
 - Files deleted or renamed in the source stay in the target under their old names, so the target only grows.
   - To list candidates for cleanup without changing anything: `rsync -a -n -i --delete --exclude=/.sync-backups/ SRC/ DST/ | grep '^\*deleting'`
   - That list also contains the genuine target-only files, so the user deletes what they choose by hand.
